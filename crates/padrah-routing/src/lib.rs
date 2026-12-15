@@ -93,29 +93,26 @@ pub enum RouteAction {
 }
 
 /// Policy origin determines precedence before matcher specificity is considered.
+///
+/// The inner value is private so external configuration cannot forge the
+/// highest-priority security origin. Only this crate may create that origin.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub enum RuleSource {
-    /// Mandatory local safety policy; cannot be overridden by user rules.
-    Security,
-    /// Explicit user rule for one domain or network.
-    UserExplicit,
-    /// User-defined policy group.
-    UserPolicy,
-    /// Region-derived rule supplied by a separately verified dataset.
-    Regional,
-    /// Broad category rule supplied by a separately verified dataset.
-    Category,
-}
+pub struct RuleSource(u8);
 
 impl RuleSource {
+    /// Explicit user rule for one domain or network.
+    pub const USER_EXPLICIT: Self = Self(1);
+    /// User-defined policy group.
+    pub const USER_POLICY: Self = Self(2);
+    /// Region-derived rule supplied by a separately verified dataset.
+    pub const REGIONAL: Self = Self(3);
+    /// Broad category rule supplied by a separately verified dataset.
+    pub const CATEGORY: Self = Self(4);
+    /// Mandatory local safety policy; inaccessible to external configuration.
+    pub(crate) const SECURITY: Self = Self(0);
+
     const fn precedence(self) -> u8 {
-        match self {
-            Self::Security => 0,
-            Self::UserExplicit => 1,
-            Self::UserPolicy => 2,
-            Self::Regional => 3,
-            Self::Category => 4,
-        }
+        self.0
     }
 }
 
@@ -375,7 +372,7 @@ mod tests {
         let policy = RoutingPolicy::new(
             vec![rule(
                 "regional-example",
-                RuleSource::Regional,
+                RuleSource::REGIONAL,
                 RuleMatcher::DomainSuffix(domain("example.com")),
                 RouteAction::Direct,
             )],
@@ -403,13 +400,13 @@ mod tests {
             vec![
                 rule(
                     "suffix",
-                    RuleSource::UserPolicy,
+                    RuleSource::USER_POLICY,
                     RuleMatcher::DomainSuffix(domain("example.com")),
                     RouteAction::Direct,
                 ),
                 rule(
                     "exact",
-                    RuleSource::UserPolicy,
+                    RuleSource::USER_POLICY,
                     RuleMatcher::DomainExact(domain("api.example.com")),
                     RouteAction::Proxy,
                 ),
@@ -429,13 +426,13 @@ mod tests {
             vec![
                 rule(
                     "user-allow",
-                    RuleSource::UserExplicit,
+                    RuleSource::USER_EXPLICIT,
                     RuleMatcher::DomainExact(domain("restricted.example")),
                     RouteAction::Direct,
                 ),
                 rule(
                     "safety-block",
-                    RuleSource::Security,
+                    RuleSource::SECURITY,
                     RuleMatcher::DomainExact(domain("restricted.example")),
                     RouteAction::Block,
                 ),
@@ -458,13 +455,13 @@ mod tests {
             vec![
                 rule(
                     "v4-private",
-                    RuleSource::UserExplicit,
+                    RuleSource::USER_EXPLICIT,
                     RuleMatcher::IpNetwork("10.0.0.0/8".parse().expect("valid CIDR")),
                     RouteAction::Direct,
                 ),
                 rule(
                     "v6-local",
-                    RuleSource::UserExplicit,
+                    RuleSource::USER_EXPLICIT,
                     RuleMatcher::IpNetwork("2001:db8::/32".parse().expect("valid CIDR")),
                     RouteAction::Block,
                 ),
@@ -490,7 +487,7 @@ mod tests {
     fn disabled_rules_are_ignored() {
         let disabled = rule(
             "disabled",
-            RuleSource::UserExplicit,
+            RuleSource::USER_EXPLICIT,
             RuleMatcher::DomainExact(domain("example.com")),
             RouteAction::Direct,
         )
@@ -510,13 +507,13 @@ mod tests {
     fn duplicate_rule_ids_are_rejected() {
         let first = rule(
             "duplicate",
-            RuleSource::UserExplicit,
+            RuleSource::USER_EXPLICIT,
             RuleMatcher::DomainExact(domain("one.example")),
             RouteAction::Direct,
         );
         let second = rule(
             "duplicate",
-            RuleSource::Regional,
+            RuleSource::REGIONAL,
             RuleMatcher::DomainExact(domain("two.example")),
             RouteAction::Proxy,
         );
@@ -528,10 +525,56 @@ mod tests {
     }
 
     #[test]
+    fn longest_ip_prefix_wins_within_the_same_source() {
+        let policy = RoutingPolicy::new(
+            vec![
+                rule(
+                    "broad",
+                    RuleSource::USER_EXPLICIT,
+                    RuleMatcher::IpNetwork("10.0.0.0/8".parse().expect("valid CIDR")),
+                    RouteAction::Direct,
+                ),
+                rule(
+                    "narrow",
+                    RuleSource::USER_EXPLICIT,
+                    RuleMatcher::IpNetwork("10.10.0.0/16".parse().expect("valid CIDR")),
+                    RouteAction::Block,
+                ),
+            ],
+            RouteAction::Proxy,
+        )
+        .expect("policy must be valid");
+
+        let address = IpAddr::V4(Ipv4Addr::new(10, 10, 4, 2));
+        let decision = policy.evaluate(&Destination::ip(address));
+        assert_eq!(decision.action, RouteAction::Block);
+        assert_eq!(decision.matched_rule.as_deref(), Some("narrow"));
+    }
+
+    #[test]
+    fn policy_rejects_rule_sets_above_the_resource_limit() {
+        let template = rule(
+            "bounded",
+            RuleSource::USER_EXPLICIT,
+            RuleMatcher::DomainExact(domain("example.com")),
+            RouteAction::Direct,
+        );
+        let rules = vec![template; RoutingPolicy::MAX_RULES + 1];
+
+        assert_eq!(
+            RoutingPolicy::new(rules, RouteAction::Proxy).err(),
+            Some(PolicyError::TooManyRules {
+                actual: RoutingPolicy::MAX_RULES + 1,
+                maximum: RoutingPolicy::MAX_RULES,
+            })
+        );
+    }
+
+    #[test]
     fn invalid_rule_ids_are_rejected() {
         let result = RoutingRule::new(
             "not a valid id",
-            RuleSource::UserExplicit,
+            RuleSource::USER_EXPLICIT,
             RuleMatcher::DomainExact(domain("example.com")),
             RouteAction::Direct,
         );
