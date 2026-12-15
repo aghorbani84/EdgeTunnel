@@ -55,6 +55,10 @@ Read SECURITY.md and docs/security/THREAT-MODEL.md. The project does not claim t
 
 The workspace declares GPL-3.0-only to maintain compatibility with the intended Nova-Android lineage. Before importing or adapting upstream code, preserve copyright notices and audit all component licenses. See the upstream Nova-Android license and third-party inventory at https://github.com/confeden/Nova-Android.
 
+## Upstream audit
+
+The initial read-only Nova-Android architecture and security review is documented in docs/repository-audit/NOVA-ANDROID-INITIAL-AUDIT.md. No upstream application code has been copied into this repository.
+
 ## Current roadmap
 
 See docs/ROADMAP.md. A checklist item is not evidence of completion; implementation and test results must be recorded separately.
