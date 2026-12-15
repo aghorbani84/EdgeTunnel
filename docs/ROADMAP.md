@@ -12,6 +12,7 @@
 
 ## Phase 1 — Repository and engine audit
 
+- [x] Inventory upstream source modules, native boundaries, licensing, permissions, and initial security risks.
 - [ ] Map every existing Nova capability to a PADRAH interface.
 - [ ] Verify source provenance and GPL-3.0 obligations before importing or adapting code.
 - [ ] Audit protocol engine versions, licenses, build scripts, native libraries, and update paths.
