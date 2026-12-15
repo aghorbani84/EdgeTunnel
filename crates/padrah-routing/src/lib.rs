@@ -1,9 +1,3 @@
-//! Deterministic routing-policy primitives.
-//!
-//! This crate does not perform GeoIP lookups, DNS resolution, packet interception,
-//! or tunnel operations. Those effects belong behind separately audited adapters.
-//! The policy engine evaluates validated destinations and explicit rules only.
-
 use std::net::IpAddr;
 
 use idna::domain_to_ascii;
@@ -26,7 +20,9 @@ impl DomainName {
             || candidate.ends_with('.')
             || candidate.parse::<IpAddr>().is_ok()
             || candidate.chars().any(char::is_whitespace)
-            || candidate.chars().any(|ch| matches!(ch, '/' | '\\' | '@' | ':' | '*'))
+            || candidate
+                .chars()
+                .any(|ch| matches!(ch, '/' | '\\' | '@' | ':' | '*'))
         {
             return Err(DomainNameError::InvalidSyntax);
         }
@@ -44,7 +40,9 @@ impl DomainName {
                 || label.len() > 63
                 || label.starts_with('-')
                 || label.ends_with('-')
-                || !label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                || !label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
             {
                 return Err(DomainNameError::InvalidLabel);
             }
@@ -346,35 +344,79 @@ mod tests {
 
     #[test]
     fn rejects_ip_literals_as_domain_names() {
-        assert_eq!(DomainName::parse("127.0.0.1"), Err(DomainNameError::InvalidSyntax));
-        assert_eq!(DomainName::parse("2001:db8::1"), Err(DomainNameError::InvalidSyntax));
+        assert_eq!(
+            DomainName::parse("127.0.0.1"),
+            Err(DomainNameError::InvalidSyntax)
+        );
+        assert_eq!(
+            DomainName::parse("2001:db8::1"),
+            Err(DomainNameError::InvalidSyntax)
+        );
     }
 
     #[test]
     fn rejects_url_syntax_and_wildcards() {
-        assert_eq!(DomainName::parse("https://example.com"), Err(DomainNameError::InvalidSyntax));
-        assert_eq!(DomainName::parse("*.example.com"), Err(DomainNameError::InvalidSyntax));
-        assert_eq!(DomainName::parse("example.com.."), Err(DomainNameError::InvalidSyntax));
+        assert_eq!(
+            DomainName::parse("https://example.com"),
+            Err(DomainNameError::InvalidSyntax)
+        );
+        assert_eq!(
+            DomainName::parse("*.example.com"),
+            Err(DomainNameError::InvalidSyntax)
+        );
+        assert_eq!(
+            DomainName::parse("example.com.."),
+            Err(DomainNameError::InvalidSyntax)
+        );
     }
 
     #[test]
     fn suffix_matching_respects_label_boundaries() {
         let policy = RoutingPolicy::new(
-            vec![rule("regional-example", RuleSource::Regional,
-                RuleMatcher::DomainSuffix(domain("example.com")), RouteAction::Direct)],
+            vec![rule(
+                "regional-example",
+                RuleSource::Regional,
+                RuleMatcher::DomainSuffix(domain("example.com")),
+                RouteAction::Direct,
+            )],
             RouteAction::Proxy,
-        ).expect("policy must be valid");
+        )
+        .expect("policy must be valid");
 
-        assert_eq!(policy.evaluate(&Destination::domain(domain("api.example.com"))).action, RouteAction::Direct);
-        assert_eq!(policy.evaluate(&Destination::domain(domain("notexample.com"))).action, RouteAction::Proxy);
+        assert_eq!(
+            policy
+                .evaluate(&Destination::domain(domain("api.example.com")))
+                .action,
+            RouteAction::Direct
+        );
+        assert_eq!(
+            policy
+                .evaluate(&Destination::domain(domain("notexample.com")))
+                .action,
+            RouteAction::Proxy
+        );
     }
 
     #[test]
     fn exact_domain_rule_precedes_suffix_rule_with_same_source() {
-        let policy = RoutingPolicy::new(vec![
-            rule("suffix", RuleSource::UserPolicy, RuleMatcher::DomainSuffix(domain("example.com")), RouteAction::Direct),
-            rule("exact", RuleSource::UserPolicy, RuleMatcher::DomainExact(domain("api.example.com")), RouteAction::Proxy),
-        ], RouteAction::Block).expect("policy must be valid");
+        let policy = RoutingPolicy::new(
+            vec![
+                rule(
+                    "suffix",
+                    RuleSource::UserPolicy,
+                    RuleMatcher::DomainSuffix(domain("example.com")),
+                    RouteAction::Direct,
+                ),
+                rule(
+                    "exact",
+                    RuleSource::UserPolicy,
+                    RuleMatcher::DomainExact(domain("api.example.com")),
+                    RouteAction::Proxy,
+                ),
+            ],
+            RouteAction::Block,
+        )
+        .expect("policy must be valid");
 
         let decision = policy.evaluate(&Destination::domain(domain("api.example.com")));
         assert_eq!(decision.action, RouteAction::Proxy);
@@ -383,50 +425,132 @@ mod tests {
 
     #[test]
     fn security_policy_precedes_explicit_user_rule() {
-        let policy = RoutingPolicy::new(vec![
-            rule("user-allow", RuleSource::UserExplicit, RuleMatcher::DomainExact(domain("restricted.example")), RouteAction::Direct),
-            rule("safety-block", RuleSource::Security, RuleMatcher::DomainExact(domain("restricted.example")), RouteAction::Block),
-        ], RouteAction::Proxy).expect("policy must be valid");
+        let policy = RoutingPolicy::new(
+            vec![
+                rule(
+                    "user-allow",
+                    RuleSource::UserExplicit,
+                    RuleMatcher::DomainExact(domain("restricted.example")),
+                    RouteAction::Direct,
+                ),
+                rule(
+                    "safety-block",
+                    RuleSource::Security,
+                    RuleMatcher::DomainExact(domain("restricted.example")),
+                    RouteAction::Block,
+                ),
+            ],
+            RouteAction::Proxy,
+        )
+        .expect("policy must be valid");
 
-        assert_eq!(policy.evaluate(&Destination::domain(domain("restricted.example"))).action, RouteAction::Block);
+        assert_eq!(
+            policy
+                .evaluate(&Destination::domain(domain("restricted.example")))
+                .action,
+            RouteAction::Block
+        );
     }
 
     #[test]
     fn ipv4_and_ipv6_networks_are_matched() {
-        let policy = RoutingPolicy::new(vec![
-            rule("v4-private", RuleSource::UserExplicit, RuleMatcher::IpNetwork("10.0.0.0/8".parse().expect("valid CIDR")), RouteAction::Direct),
-            rule("v6-local", RuleSource::UserExplicit, RuleMatcher::IpNetwork("2001:db8::/32".parse().expect("valid CIDR")), RouteAction::Block),
-        ], RouteAction::Proxy).expect("policy must be valid");
+        let policy = RoutingPolicy::new(
+            vec![
+                rule(
+                    "v4-private",
+                    RuleSource::UserExplicit,
+                    RuleMatcher::IpNetwork("10.0.0.0/8".parse().expect("valid CIDR")),
+                    RouteAction::Direct,
+                ),
+                rule(
+                    "v6-local",
+                    RuleSource::UserExplicit,
+                    RuleMatcher::IpNetwork("2001:db8::/32".parse().expect("valid CIDR")),
+                    RouteAction::Block,
+                ),
+            ],
+            RouteAction::Proxy,
+        )
+        .expect("policy must be valid");
 
-        assert_eq!(policy.evaluate(&Destination::ip(IpAddr::V4(Ipv4Addr::new(10, 4, 3, 2)))).action, RouteAction::Direct);
+        assert_eq!(
+            policy
+                .evaluate(&Destination::ip(IpAddr::V4(Ipv4Addr::new(10, 4, 3, 2))))
+                .action,
+            RouteAction::Direct
+        );
         let ipv6 = "2001:db8::1".parse::<Ipv6Addr>().expect("valid IPv6");
-        assert_eq!(policy.evaluate(&Destination::ip(IpAddr::V6(ipv6))).action, RouteAction::Block);
+        assert_eq!(
+            policy.evaluate(&Destination::ip(IpAddr::V6(ipv6))).action,
+            RouteAction::Block
+        );
     }
 
     #[test]
     fn disabled_rules_are_ignored() {
-        let disabled = rule("disabled", RuleSource::UserExplicit,
-            RuleMatcher::DomainExact(domain("example.com")), RouteAction::Direct).with_enabled(false);
-        let policy = RoutingPolicy::new(vec![disabled], RouteAction::Proxy).expect("policy must be valid");
+        let disabled = rule(
+            "disabled",
+            RuleSource::UserExplicit,
+            RuleMatcher::DomainExact(domain("example.com")),
+            RouteAction::Direct,
+        )
+        .with_enabled(false);
+        let policy =
+            RoutingPolicy::new(vec![disabled], RouteAction::Proxy).expect("policy must be valid");
 
-        assert_eq!(policy.evaluate(&Destination::domain(domain("example.com"))).action, RouteAction::Proxy);
+        assert_eq!(
+            policy
+                .evaluate(&Destination::domain(domain("example.com")))
+                .action,
+            RouteAction::Proxy
+        );
     }
 
     #[test]
     fn duplicate_rule_ids_are_rejected() {
-        let first = rule("duplicate", RuleSource::UserExplicit,
-            RuleMatcher::DomainExact(domain("one.example")), RouteAction::Direct);
-        let second = rule("duplicate", RuleSource::Regional,
-            RuleMatcher::DomainExact(domain("two.example")), RouteAction::Proxy);
+        let first = rule(
+            "duplicate",
+            RuleSource::UserExplicit,
+            RuleMatcher::DomainExact(domain("one.example")),
+            RouteAction::Direct,
+        );
+        let second = rule(
+            "duplicate",
+            RuleSource::Regional,
+            RuleMatcher::DomainExact(domain("two.example")),
+            RouteAction::Proxy,
+        );
 
-        assert_eq!(RoutingPolicy::new(vec![first, second], RouteAction::Block).err(),
-            Some(PolicyError::DuplicateRuleId("duplicate".to_owned())));
+        assert_eq!(
+            RoutingPolicy::new(vec![first, second], RouteAction::Block).err(),
+            Some(PolicyError::DuplicateRuleId("duplicate".to_owned()))
+        );
     }
 
     #[test]
     fn invalid_rule_ids_are_rejected() {
-        let result = RoutingRule::new("not a valid id", RuleSource::UserExplicit,
-            RuleMatcher::DomainExact(domain("example.com")), RouteAction::Direct);
+        let result = RoutingRule::new(
+            "not a valid id",
+            RuleSource::UserExplicit,
+            RuleMatcher::DomainExact(domain("example.com")),
+            RouteAction::Direct,
+        );
         assert_eq!(result.err(), Some(RuleError::InvalidId));
     }
 }
+Post job cleanup.
+[command]/usr/bin/git version
+git version 2.56.1
+Temporarily overriding HOME='/home/runner/work/_temp/79bf3a3f-6e24-4f4c-883a-702a1517c4ba' before making global git config changes
+Adding repository directory to the temporary git global config as a safe directory
+[command]/usr/bin/git config --global --add safe.directory /home/runner/work/EdgeTunnel/EdgeTunnel
+[command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+[command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+[command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+http.https://github.com/.extraheader
+[command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+[command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+[command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+[command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+Cleaning up orphan processes
+##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
