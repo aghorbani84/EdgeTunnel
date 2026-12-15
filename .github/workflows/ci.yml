@@ -17,10 +17,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: Apply rustfmt in the CI workspace
-        run: cargo fmt --all
-      - name: Emit formatted routing source for review
-        run: cat crates/padrah-routing/src/lib.rs
+      - run: cargo fmt --all -- --check
       - run: cargo test -p padrah-routing
       - run: cargo clippy -p padrah-routing --all-targets -- -D warnings
   web-build:
