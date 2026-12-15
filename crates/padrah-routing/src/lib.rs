@@ -24,6 +24,7 @@ impl DomainName {
         if candidate.is_empty()
             || candidate.len() > 253
             || candidate.ends_with('.')
+            || candidate.parse::<IpAddr>().is_ok()
             || candidate.chars().any(char::is_whitespace)
             || candidate.chars().any(|ch| matches!(ch, '/' | '\\' | '@' | ':' | '*'))
         {
@@ -144,8 +145,14 @@ impl RuleMatcher {
 
     fn specificity(&self) -> (u8, u16) {
         match self {
-            Self::DomainExact(domain) => (3, domain.as_str().matches('.').count() as u16),
-            Self::DomainSuffix(domain) => (2, domain.as_str().matches('.').count() as u16),
+            Self::DomainExact(domain) => (
+                3,
+                u16::try_from(domain.as_str().matches('.').count()).unwrap_or(u16::MAX),
+            ),
+            Self::DomainSuffix(domain) => (
+                2,
+                u16::try_from(domain.as_str().matches('.').count()).unwrap_or(u16::MAX),
+            ),
             Self::IpNetwork(network) => (1, u16::from(network.prefix_len())),
         }
     }
@@ -251,10 +258,19 @@ pub struct RoutingPolicy {
 }
 
 impl RoutingPolicy {
+    pub const MAX_RULES: usize = 50_000;
+
     pub fn new(
         mut rules: Vec<RoutingRule>,
         default_action: RouteAction,
     ) -> Result<Self, PolicyError> {
+        if rules.len() > Self::MAX_RULES {
+            return Err(PolicyError::TooManyRules {
+                actual: rules.len(),
+                maximum: Self::MAX_RULES,
+            });
+        }
+
         let mut ids = std::collections::HashSet::with_capacity(rules.len());
         for rule in &rules {
             if !ids.insert(rule.id.as_str()) {
@@ -299,6 +315,8 @@ impl RoutingPolicy {
 pub enum PolicyError {
     #[error("duplicate routing rule ID: {0}")]
     DuplicateRuleId(String),
+    #[error("routing policy contains {actual} rules; maximum is {maximum}")]
+    TooManyRules { actual: usize, maximum: usize },
 }
 
 #[cfg(test)]
@@ -324,6 +342,12 @@ mod tests {
     fn normalizes_unicode_and_case() {
         let parsed = domain("  BÜCHER.example. ");
         assert_eq!(parsed.as_str(), "xn--bcher-kva.example");
+    }
+
+    #[test]
+    fn rejects_ip_literals_as_domain_names() {
+        assert_eq!(DomainName::parse("127.0.0.1"), Err(DomainNameError::InvalidSyntax));
+        assert_eq!(DomainName::parse("2001:db8::1"), Err(DomainNameError::InvalidSyntax));
     }
 
     #[test]
