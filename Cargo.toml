@@ -11,7 +11,7 @@ repository = "https://github.com/aghorbani84/EdgeTunnel"
 
 [workspace.dependencies]
 idna = "1.1"
-ipnet = { version = "2.11", features = ["serde"] }
+ipnet = "2.11"
 thiserror = "2.0"
 
 [workspace.lints.rust]
