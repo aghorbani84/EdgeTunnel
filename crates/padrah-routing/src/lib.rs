@@ -111,6 +111,12 @@ impl RuleSource {
     /// Mandatory local safety policy; inaccessible to external configuration.
     pub(crate) const SECURITY: Self = Self(0);
 
+    /// Whether this source is reserved for mandatory local security policy.
+    #[must_use]
+    pub const fn is_security(self) -> bool {
+        self.0 == Self::SECURITY.0
+    }
+
     const fn precedence(self) -> u8 {
         self.0
     }
