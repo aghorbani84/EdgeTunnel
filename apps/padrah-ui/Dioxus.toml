@@ -1,0 +1,7 @@
+[application]
+name = "padrah"
+default_platform = "web"
+asset_dir = "assets"
+
+[web.app]
+title = "پادراه | اتصال هوشمند، کنترل کامل"
